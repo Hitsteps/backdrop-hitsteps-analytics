@@ -1,0 +1,28 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions for Hitsteps Analytics.
+ */
+
+/**
+ * Implements hook_install().
+ *
+ * Defaults come from config/hitsteps_analytics.settings.json. Nothing else is
+ * needed: the module stores no local visitor data.
+ */
+function hitsteps_analytics_install() {
+  cache_clear_all();
+}
+
+/**
+ * Implements hook_uninstall().
+ *
+ * Active configuration (hitsteps_analytics.settings) is removed by
+ * config_uninstall_config() using the module's hook_config_info() declaration;
+ * unrelated Backdrop config stays untouched. Caches are flushed so no rendered
+ * page keeps the tag.
+ */
+function hitsteps_analytics_uninstall() {
+  cache_clear_all();
+}

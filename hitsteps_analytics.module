@@ -1,0 +1,193 @@
+<?php
+
+/**
+ * @file
+ * Hitsteps Analytics module for Backdrop CMS.
+ *
+ * Adds the Hitsteps visitor analytics tag to public HTML pages when the
+ * module is enabled and a valid site code is configured. Zero visitor data is
+ * stored locally; all tracking happens on hitsteps.dev through the standard
+ * asynchronous loader.
+ */
+
+/**
+ * Load the pure-PHP loader helpers. Deferred so the file only loads in a full
+ * Backdrop bootstrap context (hook_exit / admin forms), where path functions
+ * are available.
+ */
+function hitsteps_analytics_ensure_loaded() {
+  static $loaded = FALSE;
+  if (!$loaded) {
+    require_once backdrop_get_path('module', 'hitsteps_analytics') . '/hitsteps_analytics_loader.inc';
+    $loaded = TRUE;
+  }
+}
+
+/**
+ * Implements hook_permission().
+ */
+function hitsteps_analytics_permission() {
+  return array(
+    'administer hitsteps analytics' => array(
+      'title' => t('Administer Hitsteps Analytics'),
+      'description' => t('Configure the Hitsteps Analytics tracking settings.'),
+      'restrict access' => TRUE,
+    ),
+  );
+}
+
+/**
+ * Implements hook_menu().
+ */
+function hitsteps_analytics_menu() {
+  $items['admin/config/system/hitsteps-analytics'] = array(
+    'title' => 'Hitsteps Analytics settings',
+    'description' => 'Configure the Hitsteps Analytics tracking tag.',
+    'page callback' => 'backdrop_get_form',
+    'page arguments' => array('hitsteps_analytics_settings_form'),
+    'access arguments' => array('administer hitsteps analytics'),
+    'file' => 'hitsteps_analytics.admin.inc',
+    'type' => MENU_NORMAL_ITEM,
+  );
+  return $items;
+}
+
+/**
+ * Implements hook_config_info().
+ *
+ * Declares the module's config so that uninstalling the module removes
+ * hitsteps_analytics.settings from active configuration storage while leaving
+ * every unrelated Backdrop config file untouched.
+ */
+function hitsteps_analytics_config_info() {
+  $prefixes['hitsteps_analytics.settings'] = array(
+    'label' => t('Hitsteps Analytics settings'),
+    'group' => t('Configuration'),
+  );
+  return $prefixes;
+}
+
+/**
+ * Implements hook_exit().
+ *
+ * Runs after the page has been rendered into the output buffer but before it
+ * is served, so the decision can be based on the real response (path, content
+ * type, status, method) and the final HTML can be scanned for an existing
+ * executable loader. Only successful public HTML GET/HEAD responses get the
+ * tag. HEAD is included so Backdrop's page cache stores the tagged copy (the
+ * platform caches GET *and* HEAD pages and serves a stored copy without
+ * running hook_exit); Backdrop suppresses the HEAD response body itself.
+ */
+function hitsteps_analytics_exit($destination = NULL) {
+  hitsteps_analytics_ensure_loaded();
+
+  $method = $_SERVER['REQUEST_METHOD'] ?? '';
+  if ($method !== 'GET' && $method !== 'HEAD') {
+    return;
+  }
+
+  // Ajax responses never carry the tag (an XHR that renders public HTML). Mark
+  // the response uncacheable so the tag-less copy can never be stored and then
+  // served to a later anonymous GET.
+  if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])
+    && strtolower(trim($_SERVER['HTTP_X_REQUESTED_WITH'])) === 'xmlhttprequest') {
+    backdrop_page_is_cacheable(FALSE);
+    return;
+  }
+
+  $content_type = backdrop_get_http_header('Content-Type');
+  if ($content_type === NULL || stripos($content_type, 'text/html') !== 0) {
+    // JSON, AJAX (per backdrop_is_ajax()) and file responses never carry the
+    // loader.
+    return;
+  }
+
+  // The actual response status: a page that set a real 4xx/5xx status with
+  // http_response_code() (e.g. a 500 page) never carries the tag, nor do
+  // Backdrop's header-based error statuses.
+  if (http_response_code() >= 400) {
+    return;
+  }
+  $status = backdrop_get_http_header('Status');
+  if ($status !== NULL && preg_match('/^[345]\d\d/', trim($status), $m)) {
+    // Errors, 404 pages and redirects never carry the loader.
+    return;
+  }
+  if (backdrop_get_http_header('Location') !== NULL) {
+    // An explicit redirect carries no HTML page to track.
+    return;
+  }
+
+  // Admin routes are always excluded (unconditionally, independent of any
+  // setting) and are never stored in the page cache.
+  $path = current_path();
+  if (hitsteps_analytics_is_admin_path($path)) {
+    backdrop_page_is_cacheable(FALSE);
+    return;
+  }
+
+  // User login, registration and profile pages are never analytics pages.
+  if ($path === 'user' || strpos($path, 'user/') === 0) {
+    return;
+  }
+
+  $settings = config('hitsteps_analytics.settings');
+  if (empty($settings->get('enabled'))) {
+    return;
+  }
+  $code = hitsteps_analytics_normalize_code($settings->get('site_code'));
+  if ($code === NULL) {
+    // Empty or invalid code fails closed and emits nothing.
+    return;
+  }
+  if (!hitsteps_analytics_emit_for_path($settings)) {
+    return;
+  }
+
+  $html = ob_get_clean();
+  if (!is_string($html) || $html === '') {
+    ob_start();
+    return;
+  }
+  $result = hitsteps_analytics_inject($html, $code);
+  ob_start();
+  print $result[0];
+}
+
+/**
+ * Whether a path is a Backdrop admin route. Admin pages are exempt from
+ * tracking unconditionally: there is no setting that re-enables the tag on
+ * them.
+ */
+function hitsteps_analytics_is_admin_path($path) {
+  return $path === 'admin' || strpos($path, 'admin/') === 0;
+}
+
+/**
+ * Whether the current public path may carry the loader.
+ *
+ * User routes and configured excluded paths are always excluded. Admin routes
+ * are handled unconditionally in hitsteps_analytics_exit().
+ */
+function hitsteps_analytics_emit_for_path($settings) {
+  $path = current_path();
+
+  // Configured excluded paths; '*' ends a prefix pattern.
+  foreach ((array) $settings->get('exclude_paths') as $pattern) {
+    $pattern = ltrim(trim((string) $pattern), '/');
+    if ($pattern === '') {
+      continue;
+    }
+    if (substr($pattern, -1) === '*') {
+      $prefix = substr($pattern, 0, -1);
+      if ($path === $prefix || strpos($path, $prefix) === 0) {
+        return FALSE;
+      }
+    }
+    elseif ($path === $pattern || strpos($path, $pattern . '/') === 0) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}

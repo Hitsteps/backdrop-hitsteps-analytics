@@ -1,0 +1,7 @@
+{
+    "_config_name": "hitsteps_analytics.settings",
+    "_module": "hitsteps_analytics",
+    "enabled": false,
+    "site_code": "",
+    "exclude_paths": []
+}

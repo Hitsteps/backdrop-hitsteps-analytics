@@ -1,0 +1,7 @@
+name = Hitsteps Analytics
+description = Adds Hitsteps visitor analytics to your site.
+type = module
+backdrop = 1.x
+package = Statistics
+configure = admin/config/system/hitsteps-analytics
+version = 1.0.0
