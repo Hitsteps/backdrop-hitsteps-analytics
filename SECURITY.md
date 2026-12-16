@@ -6,7 +6,7 @@ data outside the configured tracking destination.
 
 ## Scope
 
-- The module only injects a script tag; it does not add any own endpoints,
+- The module only adds a script tag; it does not add any own endpoints,
   database tables, cookie handling or admin user surface.
 - The settings page is gated by the `administer hitsteps analytics`
   permission, which by default is granted to administrators only.
@@ -15,6 +15,7 @@ data outside the configured tracking destination.
 
 ## Reporting
 
-Report security issues privately through the Hitsteps support page
-(<https://www.hitsteps.com/support.php>). Do not open a public issue with
-security details until a maintainer for this module is listed.
+Report security issues to the Backdrop Security Team
+(<security@backdropcms.org>) and to the module maintainers listed in the
+"Current Maintainers" section of README.md. Do not open a public issue with
+security details until the report is resolved.

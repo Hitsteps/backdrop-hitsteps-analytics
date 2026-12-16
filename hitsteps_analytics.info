@@ -4,4 +4,3 @@ type = module
 backdrop = 1.x
 package = Statistics
 configure = admin/config/system/hitsteps-analytics
-version = 1.0.0

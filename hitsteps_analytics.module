@@ -12,8 +12,8 @@
 
 /**
  * Load the pure-PHP loader helpers. Deferred so the file only loads in a full
- * Backdrop bootstrap context (hook_exit / admin forms), where path functions
- * are available.
+ * Backdrop bootstrap context (page rendering / admin forms), where the path
+ * and config functions are available.
  */
 function hitsteps_analytics_ensure_loaded() {
   static $loaded = FALSE;
@@ -68,68 +68,15 @@ function hitsteps_analytics_config_info() {
 }
 
 /**
- * Implements hook_exit().
+ * Implements hook_preprocess_page().
  *
- * Runs after the page has been rendered into the output buffer but before it
- * is served, so the decision can be based on the real response (path, content
- * type, status, method) and the final HTML can be scanned for an existing
- * executable loader. Only successful public HTML GET/HEAD responses get the
- * tag. HEAD is included so Backdrop's page cache stores the tagged copy (the
- * platform caches GET *and* HEAD pages and serves a stored copy without
- * running hook_exit); Backdrop suppresses the HEAD response body itself.
+ * Adds the tracking tag through Backdrop's normal page rendering, so the tag
+ * is part of the rendered page itself: Backdrop's anonymous page cache stores
+ * the tagged page, and delivery callbacks that do not render a page (AJAX,
+ * JSON, file downloads) never run this hook.
  */
-function hitsteps_analytics_exit($destination = NULL) {
+function hitsteps_analytics_preprocess_page(&$variables) {
   hitsteps_analytics_ensure_loaded();
-
-  $method = $_SERVER['REQUEST_METHOD'] ?? '';
-  if ($method !== 'GET' && $method !== 'HEAD') {
-    return;
-  }
-
-  // Ajax responses never carry the tag (an XHR that renders public HTML). Mark
-  // the response uncacheable so the tag-less copy can never be stored and then
-  // served to a later anonymous GET.
-  if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])
-    && strtolower(trim($_SERVER['HTTP_X_REQUESTED_WITH'])) === 'xmlhttprequest') {
-    backdrop_page_is_cacheable(FALSE);
-    return;
-  }
-
-  $content_type = backdrop_get_http_header('Content-Type');
-  if ($content_type === NULL || stripos($content_type, 'text/html') !== 0) {
-    // JSON, AJAX (per backdrop_is_ajax()) and file responses never carry the
-    // loader.
-    return;
-  }
-
-  // The actual response status: a page that set a real 4xx/5xx status with
-  // http_response_code() (e.g. a 500 page) never carries the tag, nor do
-  // Backdrop's header-based error statuses.
-  if (http_response_code() >= 400) {
-    return;
-  }
-  $status = backdrop_get_http_header('Status');
-  if ($status !== NULL && preg_match('/^[345]\d\d/', trim($status), $m)) {
-    // Errors, 404 pages and redirects never carry the loader.
-    return;
-  }
-  if (backdrop_get_http_header('Location') !== NULL) {
-    // An explicit redirect carries no HTML page to track.
-    return;
-  }
-
-  // Admin routes are always excluded (unconditionally, independent of any
-  // setting) and are never stored in the page cache.
-  $path = current_path();
-  if (hitsteps_analytics_is_admin_path($path)) {
-    backdrop_page_is_cacheable(FALSE);
-    return;
-  }
-
-  // User login, registration and profile pages are never analytics pages.
-  if ($path === 'user' || strpos($path, 'user/') === 0) {
-    return;
-  }
 
   $settings = config('hitsteps_analytics.settings');
   if (empty($settings->get('enabled'))) {
@@ -140,24 +87,54 @@ function hitsteps_analytics_exit($destination = NULL) {
     // Empty or invalid code fails closed and emits nothing.
     return;
   }
+
+  $path = current_path();
+
+  // Admin routes are always excluded (unconditionally, independent of any
+  // setting): Backdrop's own admin-path map plus the admin/ prefix.
+  if (path_is_admin($path) || hitsteps_analytics_is_admin_path($path)) {
+    return;
+  }
+
+  // User login, registration and profile pages are never analytics pages.
+  if ($path === 'user' || strpos($path, 'user/') === 0) {
+    return;
+  }
+
+  // Error responses never carry the tag: the actual response status (a page
+  // that set a real 4xx/5xx with http_response_code()), Backdrop's
+  // header-based error statuses (403/404 pages) and explicit redirects.
+  if (http_response_code() >= 400) {
+    return;
+  }
+  $status = backdrop_get_http_header('Status');
+  if ($status !== NULL && preg_match('/^[345]\d\d/', trim($status))) {
+    return;
+  }
+  if (backdrop_get_http_header('Location') !== NULL) {
+    // An explicit redirect carries no HTML page to track.
+    return;
+  }
+
+  // Configured excluded paths.
   if (!hitsteps_analytics_emit_for_path($settings)) {
     return;
   }
 
-  $html = ob_get_clean();
-  if (!is_string($html) || $html === '') {
-    ob_start();
-    return;
-  }
-  $result = hitsteps_analytics_inject($html, $code);
-  ob_start();
-  print $result[0];
+  // The canonical asynchronous loader, added through the normal page
+  // rendering pipeline and rendered into the page head by the theme.
+  backdrop_add_js(hitsteps_analytics_loader_url($code), array(
+    'type' => 'external',
+    'scope' => 'header',
+    'attributes' => array('async' => 'async'),
+  ));
 }
 
 /**
- * Whether a path is a Backdrop admin route. Admin pages are exempt from
- * tracking unconditionally: there is no setting that re-enables the tag on
- * them.
+ * Whether a path is under the admin/ prefix. Backdrop's path_is_admin() map
+ * is checked alongside it in hitsteps_analytics_preprocess_page(), so the
+ * admin exclusion stays unconditional even if another module alters the
+ * admin-path map.
  */
 function hitsteps_analytics_is_admin_path($path) {
   return $path === 'admin' || strpos($path, 'admin/') === 0;
@@ -167,7 +144,7 @@ function hitsteps_analytics_is_admin_path($path) {
  * Whether the current public path may carry the loader.
  *
  * User routes and configured excluded paths are always excluded. Admin routes
- * are handled unconditionally in hitsteps_analytics_exit().
+ * are handled unconditionally in hitsteps_analytics_preprocess_page().
  */
 function hitsteps_analytics_emit_for_path($settings) {
   $path = current_path();
