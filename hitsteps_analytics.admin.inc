@@ -27,7 +27,12 @@ function hitsteps_analytics_settings_form($form, &$form_state) {
     '#type' => 'textfield',
     '#title' => t('Site tracking code'),
     '#default_value' => (string) $settings->get('site_code'),
-    '#maxlength' => 100,
+    // Bounded size that holds the complete Hitsteps dashboard snippet
+    // (comments + async script + noscript fallback): the 32-hex code inside
+    // the snippet begins past offset 100, so a smaller limit would truncate
+    // the paste before the code and reject a valid snippet. The stored value
+    // is always the normalized 32-hex code.
+    '#maxlength' => 2000,
     '#size' => 45,
     '#description' => t('Paste your Hitsteps tracking snippet or the 32-character tracking code from the Hitsteps account.'),
   );

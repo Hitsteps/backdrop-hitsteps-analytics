@@ -6,8 +6,8 @@ data outside the configured tracking destination.
 
 ## Scope
 
-- The module only adds a script tag; it does not add any own endpoints,
-  database tables, cookie handling or admin user surface.
+- The module adds one script tag and one settings page. It adds no own
+  endpoints, database tables or cookie handling.
 - The settings page is gated by the `administer hitsteps analytics`
   permission, which by default is granted to administrators only.
 - The tracking code is validated to a strict 32-hex form before it is emitted,

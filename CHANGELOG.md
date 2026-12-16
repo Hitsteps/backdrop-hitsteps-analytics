@@ -5,7 +5,8 @@
 - Initial module: configurable Hitsteps tracking tag for Backdrop CMS.
 - Settings page at admin/config/system/hitsteps-analytics (permission:
   administer hitsteps analytics).
-- Tracking code normalized to 32 hex characters; empty or invalid codes fail
+- The settings field accepts the complete tracking snippet paste or the bare
+  code and normalizes it to 32 hex characters; empty or invalid codes fail
   closed and emit nothing.
 - The tag is added through Backdrop's normal page rendering (backdrop_add_js,
   external script with the async attribute, in the page head), so Backdrop's
